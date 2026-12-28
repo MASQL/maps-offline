@@ -39,7 +39,7 @@
       color: var(--text);
     }
 
-    #map { width: 100%; height: 100%; z-index: 1; background: #f1f5f9; }
+    #map { width: 100%; height: 100%; z-index: 1; background: #e2e8f0; }
 
     svg.icon {
       width: 20px; height: 20px; stroke: currentColor; stroke-width: 1.75;
@@ -127,7 +127,7 @@
     .ms-card p { font-size: 12px; color: var(--muted); line-height: 1.4; }
     .ms-chevron { color: #94a3b8; }
 
-    /* ===== SPEED SAFETY ALERT (3 DETIK) ===== */
+    /* ===== SPEED SAFETY ALERT ===== */
     .speed-alert {
       position: fixed;
       top: calc(76px + env(safe-area-inset-top));
@@ -299,7 +299,7 @@
       box-shadow: 0 0 0 5px rgba(5,150,105,0.16), 0 3px 8px rgba(0,0,0,0.18);
     }
 
-    /* ===== MODAL / BOTTOM SHEET (MOBILE) & DIALOG (DESKTOP) ===== */
+    /* ===== MODAL / BOTTOM SHEET ===== */
     .modal-backdrop {
       position: fixed; inset: 0; background: rgba(15,23,42,0.32); z-index: 2000;
       display: none; align-items: flex-end; justify-content: center;
@@ -324,7 +324,6 @@
 
     .form-group { margin-bottom: 12px; }
     .form-group label { display: block; font-size: 12px; font-weight: 500; color: var(--muted); margin-bottom: 5px; }
-    /* 16px mencegah layar HP auto-zoom saat mengetik */
     .form-group input, .form-group select, .form-group textarea {
       width: 100%; padding: 10px 12px; border-radius: 10px;
       border: 0.75px solid var(--border); background: var(--bg);
@@ -391,28 +390,15 @@
     }
     .toast.show { display: block; }
 
-    /* ===== PENYESUAIAN KHUSUS DESKTOP (LAYAR LEBAR) ===== */
     @media (min-width: 768px) {
-      .modal-backdrop {
-        align-items: center;
-        padding: 20px;
-      }
+      .modal-backdrop { align-items: center; padding: 20px; }
       .modal-sheet {
-        border-radius: 18px;
-        max-height: 82vh;
-        padding-bottom: 22px;
+        border-radius: 18px; max-height: 82vh; padding-bottom: 22px;
         box-shadow: 0 20px 50px rgba(15, 23, 42, 0.18);
       }
-      .fab-right {
-        right: 20px;
-        bottom: 24px;
-      }
-      .bottom-bar, .run-bar {
-        bottom: 20px;
-      }
-      .top-bar {
-        top: 18px;
-      }
+      .fab-right { right: 20px; bottom: 24px; }
+      .bottom-bar, .run-bar { bottom: 20px; }
+      .top-bar { top: 18px; }
     }
   </style>
 </head>
@@ -468,7 +454,7 @@
     </div>
   </div>
 
-  <!-- ===== SPEED SAFETY ALERT (3 DETIK) ===== -->
+  <!-- ===== SPEED SAFETY ALERT ===== -->
   <div class="speed-alert" id="speedAlert">
     <svg class="icon icon-lg" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
     <div>
@@ -697,7 +683,7 @@
         <div class="stat-box"><div class="val" id="statRoutes">0</div><div class="lbl">Jalur / Rute</div></div>
       </div>
       <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-bottom:8px;">
-        <button class="btn-primary" style="font-size:12.5px;" onclick="cacheCurrentAreaOffline()">Cache Offline</button>
+        <button class="btn-primary" id="btnCacheOffline" style="font-size:12.5px;" onclick="cacheCurrentAreaOffline()">Cache Offline</button>
         <button class="btn-secondary" onclick="exportGeoJSON()">Export GeoJSON</button>
       </div>
       <button class="btn-secondary" style="margin-bottom:6px;" onclick="document.getElementById('importFile').click()">Import GeoJSON</button>
@@ -711,6 +697,12 @@
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script>
+    // Registrasi Service Worker agar peta & file app bisa dibuka offline
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('./sw.js').catch(() => {});
+    }
+
+    const TILE_CACHE_NAME = 'maps-offline-tiles-v1';
     let appMode = 'drive';
     let gpsAnimType = 'arrow';
 
@@ -863,6 +855,36 @@
     let isRecording = false, recCoords = [], recLine = null, activeFollowRoute = null, followHighlightLine = null;
     let runStartTime = null, runPassedPins = new Set(), runDistanceKm = 0, runLastPoint = null;
 
+    function updateGpsUi(pos) {
+      const { latitude: lat, longitude: lng, accuracy, speed, heading } = pos.coords;
+      const latlng = [lat, lng]; lastGpsLatLng = latlng;
+      if (typeof heading === 'number' && !isNaN(heading)) lastHeading = heading;
+      const speedKmh = speed ? speed * 3.6 : 0;
+      if (!gpsMarker) {
+        gpsMarker = L.marker(latlng, { icon: createGpsIcon(lastHeading) }).addTo(map);
+        gpsCircle = L.circle(latlng, { radius: accuracy, color: '#2563eb', fillColor: '#2563eb', fillOpacity: 0.08, weight: 1 }).addTo(map);
+        map.setView(latlng, 16);
+      } else {
+        gpsMarker.setLatLng(latlng);
+        gpsMarker.setIcon(createGpsIcon(lastHeading));
+        gpsCircle.setLatLng(latlng).setRadius(accuracy);
+      }
+      triggerSpeedAlert(speedKmh);
+      if (activeFollowRoute) {
+        document.getElementById('gpsDot').className = 'dot nav';
+        updateNavigationHUD(latlng, speedKmh);
+        map.panTo(latlng, { animate: true });
+      } else if (isRecording) {
+        document.getElementById('gpsDot').className = 'dot rec';
+        recCoords.push(latlng);
+        if (recLine) recLine.setLatLngs(recCoords);
+        document.getElementById('statusText').textContent = `Merekam • ${calcDistanceKm(recCoords).toFixed(2)} km`;
+      } else {
+        document.getElementById('gpsDot').className = 'dot active';
+        document.getElementById('statusText').textContent = `GPS Aktif (±${Math.round(accuracy)}m)`;
+      }
+    }
+
     function toggleGPS() {
       if (!navigator.geolocation) return showToast('GPS tidak didukung.');
       if (gpsWatchId !== null) {
@@ -875,22 +897,25 @@
         return;
       }
       document.getElementById('btnGps').classList.add('active');
-      document.getElementById('statusText').textContent = 'Meminta izin GPS...';
-      gpsWatchId = navigator.geolocation.watchPosition(pos => {
-        const { latitude: lat, longitude: lng, accuracy, speed, heading } = pos.coords;
-        const latlng = [lat, lng]; lastGpsLatLng = latlng;
-        if (typeof heading === 'number' && !isNaN(heading)) lastHeading = heading;
-        const speedKmh = speed ? speed * 3.6 : 0;
-        if (!gpsMarker) {
-          gpsMarker = L.marker(latlng, { icon: createGpsIcon(lastHeading) }).addTo(map);
-          gpsCircle = L.circle(latlng, { radius: accuracy, color: '#2563eb', fillColor: '#2563eb', fillOpacity: 0.08, weight: 1 }).addTo(map);
-          map.setView(latlng, 16);
-        } else { gpsMarker.setLatLng(latlng); gpsMarker.setIcon(createGpsIcon(lastHeading)); gpsCircle.setLatLng(latlng).setRadius(accuracy); }
-        triggerSpeedAlert(speedKmh);
-        if (activeFollowRoute) { document.getElementById('gpsDot').className = 'dot nav'; updateNavigationHUD(latlng, speedKmh); map.panTo(latlng, { animate: true }); }
-        else if (isRecording) { document.getElementById('gpsDot').className = 'dot rec'; recCoords.push(latlng); if (recLine) recLine.setLatLngs(recCoords); document.getElementById('statusText').textContent = `Merekam • ${calcDistanceKm(recCoords).toFixed(2)} km`; }
-        else { document.getElementById('gpsDot').className = 'dot active'; document.getElementById('statusText').textContent = `GPS Aktif (±${Math.round(accuracy)}m)`; }
-      }, () => { showToast('Izin GPS ditolak.'); gpsWatchId = null; document.getElementById('btnGps').classList.remove('active'); }, { enableHighAccuracy: true, maximumAge: 2500, timeout: 15000 });
+      document.getElementById('statusText').textContent = 'Mencari lokasi...';
+
+      // Ambil lokasi cepat dulu (~1 detik)
+      navigator.geolocation.getCurrentPosition(
+        pos => updateGpsUi(pos),
+        () => {},
+        { enableHighAccuracy: false, maximumAge: 60000, timeout: 4000 }
+      );
+
+      // Lanjutkan pelacakan akurat di belakang layar
+      gpsWatchId = navigator.geolocation.watchPosition(
+        pos => updateGpsUi(pos),
+        () => {
+          showToast('Izin GPS ditolak atau sinyal lemah.');
+          gpsWatchId = null;
+          document.getElementById('btnGps').classList.remove('active');
+        },
+        { enableHighAccuracy: true, maximumAge: 10000, timeout: 10000 }
+      );
     }
 
     function toggleRecordGPS() {
@@ -973,7 +998,70 @@
       saveData(); renderAll(); closeModal('pinModal'); cancelMode(); showToast('Pin disimpan.');
     }
 
-    async function cacheCurrentAreaOffline() { showToast('Menyimpan tile area ini...'); }
+    // ===== CACHE OFFLINE ASLI (SIMPAN TILE PETA KE CACHE API) =====
+    function latLngToTile(lat, lng, zoom) {
+      const n = Math.pow(2, zoom);
+      const x = Math.floor((lng + 180) / 360 * n);
+      const latRad = lat * Math.PI / 180;
+      const y = Math.floor((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2 * n);
+      return { x, y };
+    }
+
+    async function cacheCurrentAreaOffline() {
+      if (!('caches' in window)) return showToast('Browser tidak mendukung Cache Offline.');
+      const bounds = map.getBounds();
+      const zNow = map.getZoom();
+      const minZoom = Math.max(12, zNow - 1);
+      const maxZoom = Math.min(currentLayerKey === 'satpane' || currentLayerKey === 'hybrid' ? 14 : 16, zNow + 1);
+
+      const urls = [];
+      for (let z = minZoom; z <= maxZoom; z++) {
+        const nw = latLngToTile(bounds.getNorth(), bounds.getWest(), z);
+        const se = latLngToTile(bounds.getSouth(), bounds.getEast(), z);
+        for (let x = nw.x; x <= se.x; x++) {
+          for (let y = nw.y; y <= se.y; y++) {
+            if (currentLayerKey === 'voyager') {
+              urls.push(`https://basemaps.cartocdn.com/rastertiles/voyager/${z}/${x}/${y}.png?key=${CARTO_KEY}`);
+            } else if (currentLayerKey === 'esriStreet') {
+              urls.push(`https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/${z}/${y}/${x}`);
+            } else {
+              urls.push(`https://api.satpane.com/v1/tiles/true-color/latest/${z}/${x}/${y}.webp?key=${SATPANE_KEY}`);
+              if (currentLayerKey === 'hybrid') {
+                urls.push(`https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/${z}/${y}/${x}`);
+              }
+            }
+          }
+        }
+      }
+
+      if (urls.length > 260) {
+        return showToast('Area terlalu luas! Zoom lebih dekat dulu.');
+      }
+
+      const btn = document.getElementById('btnCacheOffline');
+      btn.disabled = true;
+      btn.textContent = `Menyimpan 0/${urls.length}`;
+      const cache = await caches.open(TILE_CACHE_NAME);
+      let saved = 0;
+
+      for (let i = 0; i < urls.length; i++) {
+        try {
+          const res = await fetch(urls[i]);
+          if (res.ok) {
+            await cache.put(urls[i], res);
+            saved++;
+          }
+        } catch {}
+        if (i % 5 === 0 || i === urls.length - 1) {
+          btn.textContent = `Menyimpan ${i + 1}/${urls.length}`;
+        }
+      }
+
+      btn.disabled = false;
+      btn.textContent = 'Cache Offline';
+      showToast(`Selesai! ${saved}/${urls.length} tile tersimpan offline.`);
+    }
+
     function openSavedModal() {
       document.getElementById('statPins').textContent = pins.length;
       document.getElementById('statRoutes').textContent = routes.length;
@@ -1009,7 +1097,6 @@
     let toastTimer;
     function showToast(msg) { const t = document.getElementById('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 2500); }
 
-    // Pastikan ukuran peta selalu pas saat layar HP diputar atau jendela desktop di-resize
     window.addEventListener('resize', () => map.invalidateSize());
   </script>
 </body>
